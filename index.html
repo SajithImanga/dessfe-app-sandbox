@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<!--
+  The installable DESSFE phone app (SANDBOX). See phone-app/README.md.
+  This page only shows the phone screen of the SANDBOX web app (?page=m) full screen, with the app name and icon
+  that the phone shows on the home screen. All the work is done by the web app itself, so whatever is published
+  in Apps Script shows here at once: nothing to update on the phones.
+  ?so=<order>&ron=<running order> are passed on, so a QR code can also point at this app.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DESSFE Sandbox</title>
+  <meta name="description" content="DESSFE on the phone: the practice copy (SANDBOX).">
+  <meta name="theme-color" content="#d70729">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="DESSFE Sandbox">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <style>
+    html, body { margin: 0; height: 100%; background: #f4f4f4; overflow: hidden; font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif; }
+    #app { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; display: block; background: #f4f4f4; }
+    #cover { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px;
+             background: #d70729; color: #fff; text-align: center; padding: 24px; box-sizing: border-box; transition: opacity .3s; }
+    #cover.gone { opacity: 0; pointer-events: none; }
+    #cover img { width: 120px; height: 120px; border-radius: 26px; box-shadow: 0 6px 22px rgba(0,0,0,.25); }
+    #cover .msg { font-size: 16px; font-weight: 700; line-height: 1.4; max-width: 320px; white-space: pre-line; }
+    #cover .spin { width: 34px; height: 34px; border: 4px solid rgba(255,255,255,.35); border-top-color: #fff; border-radius: 50%; animation: spin .8s linear infinite; }
+    #cover button { display: none; min-height: 48px; padding: 0 28px; border: 0; border-radius: 12px; background: #fff; color: #d70729; font-size: 16px; font-weight: 700; }
+    #cover.offline .spin { display: none; }
+    #cover.offline button { display: block; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body>
+  <div id="cover" role="status" aria-live="polite">
+    <img src="icons/icon-192.png" alt="DESSFE Sandbox">
+    <div class="spin" aria-hidden="true"></div>
+    <div class="msg" id="msg">Opening DESSFE…</div>
+    <button type="button" id="retry">Try again</button>
+  </div>
+  <script>
+    // The SANDBOX web app (the trainees' link). For the live app this is the only line that differs, with the name and icons.
+    var WEB_APP = 'https://script.google.com/macros/s/AKfycbz0sINHRQncZ_s1Oabwk3OCj0aB88CmN0tuilAPWJrpkNnibvFryYXFehZCNyTOAEwt3Q/exec';
+
+    (function () {
+      var cover = document.getElementById('cover');
+      var msg = document.getElementById('msg');
+      var frame = null;
+
+      function phoneUrl() {
+        var q = new URLSearchParams(location.search);
+        var url = WEB_APP + '?page=m';
+        ['so', 'ron'].forEach(function (k) {
+          // the same characters the web app keeps (src/02_App.js)
+          var v = String(q.get(k) || '').replace(/[^A-Za-z0-9 ._/#-]/g, '').slice(0, 60);
+          if (v) url += '&' + k + '=' + encodeURIComponent(v);
+        });
+        return url;
+      }
+
+      function offline() {
+        cover.classList.remove('gone');
+        cover.classList.add('offline');
+        msg.textContent = 'No internet connection.\nDESSFE needs the internet to work.';
+      }
+
+      function open() {
+        if (!navigator.onLine) { offline(); return; }
+        cover.classList.remove('offline', 'gone');
+        msg.textContent = 'Opening DESSFE…';
+        if (frame) frame.remove();
+        frame = document.createElement('iframe');
+        frame.id = 'app';
+        frame.title = 'DESSFE Sandbox';
+        // the camera is for the QR / barcode scanner, clipboard for copying the day summary
+        frame.allow = 'camera; clipboard-read; clipboard-write; fullscreen';
+        frame.addEventListener('load', function () { cover.classList.add('gone'); });
+        frame.src = phoneUrl();
+        document.body.appendChild(frame);
+      }
+
+      document.getElementById('retry').addEventListener('click', open);
+      window.addEventListener('online', function () { if (cover.classList.contains('offline')) open(); });
+      open();
+
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () {}); });
+      }
+    })();
+  </script>
+</body>
+</html>
