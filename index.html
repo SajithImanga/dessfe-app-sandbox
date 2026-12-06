@@ -1,10 +1,17 @@
 <!DOCTYPE html>
 <!--
   The installable DESSFE phone app (SANDBOX). See phone-app/README.md.
-  This page only shows the phone screen of the SANDBOX web app (?page=m) full screen, with the app name and icon
-  that the phone shows on the home screen. All the work is done by the web app itself, so whatever is published
-  in Apps Script shows here at once: nothing to update on the phones.
+  This page shows the phone screen of the SANDBOX web app (?page=m) full screen, with the app name and icon that the
+  phone shows on the home screen. All the work is done by the web app itself, so whatever is published in Apps Script
+  shows here at once: nothing to update on the phones.
   ?so=<order>&ron=<running order> are passed on, so a QR code can also point at this app.
+
+  The phone lock: after a login with the PIN, this page offers to open DESSFE with Face ID (iPhone) or the fingerprint /
+  screen lock (Android). The phone keeps a passkey for this page; the page asks the phone to check it before it shows
+  DESSFE, and again when the app comes back after RELOCK_MIN minutes away. Only after that check is DESSFE opened with
+  app=unlocked, and only then does it use the login it remembers for this phone (30 days, 30_MobileService.js).
+  The check is done on the phone: DESSFE does not see the passkey.
+  The two pages talk by postMessage: this page only listens to Google's Apps Script pages (googleusercontent.com).
 -->
 <html lang="en">
 <head>
@@ -23,37 +30,87 @@
   <style>
     html, body { margin: 0; height: 100%; background: #f4f4f4; overflow: hidden; font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif; }
     #app { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; display: block; background: #f4f4f4; }
-    #cover { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px;
-             background: #d70729; color: #fff; text-align: center; padding: 24px; box-sizing: border-box; transition: opacity .3s; }
-    #cover.gone { opacity: 0; pointer-events: none; }
-    #cover img { width: 120px; height: 120px; border-radius: 26px; box-shadow: 0 6px 22px rgba(0,0,0,.25); }
-    #cover .msg { font-size: 16px; font-weight: 700; line-height: 1.4; max-width: 320px; white-space: pre-line; }
-    #cover .spin { width: 34px; height: 34px; border: 4px solid rgba(255,255,255,.35); border-top-color: #fff; border-radius: 50%; animation: spin .8s linear infinite; }
-    #cover button { display: none; min-height: 48px; padding: 0 28px; border: 0; border-radius: 12px; background: #fff; color: #d70729; font-size: 16px; font-weight: 700; }
+    .screen { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px;
+              background: #d70729; color: #fff; text-align: center; padding: 24px; box-sizing: border-box; transition: opacity .3s; z-index: 10; }
+    .screen.gone { opacity: 0; pointer-events: none; }
+    .screen.hidden { display: none; }
+    .screen img { width: 120px; height: 120px; border-radius: 26px; box-shadow: 0 6px 22px rgba(0,0,0,.25); }
+    .msg { font-size: 16px; font-weight: 700; line-height: 1.4; max-width: 320px; white-space: pre-line; }
+    .msg:empty { display: none; }
+    .spin { width: 34px; height: 34px; border: 4px solid rgba(255,255,255,.35); border-top-color: #fff; border-radius: 50%; animation: spin .8s linear infinite; }
+    .btn { min-height: 52px; min-width: 240px; padding: 0 28px; border: 0; border-radius: 12px; background: #fff; color: #d70729; font-size: 17px; font-weight: 700; }
+    .link { min-height: 44px; padding: 0 16px; border: 0; background: transparent; color: #fff; font-size: 15px; font-weight: 700; text-decoration: underline; }
+    #retry { display: none; }
     #cover.offline .spin { display: none; }
-    #cover.offline button { display: block; }
+    #cover.offline #retry { display: block; }
+    #lock { z-index: 20; }
+    #lock .spin { display: none; }
+    #lock.busy .spin { display: block; }
+    #lock.busy button { visibility: hidden; }
+    /* the offer to turn the lock on: a sheet over DESSFE */
+    #offer { position: fixed; inset: 0; z-index: 30; display: flex; align-items: flex-end; justify-content: center; background: rgba(0,0,0,.45); }
+    #offer.hidden { display: none; }
+    #offer .sheet { width: 100%; max-width: 520px; box-sizing: border-box; padding: 22px 20px calc(18px + env(safe-area-inset-bottom));
+                    border-radius: 18px 18px 0 0; background: #fff; color: #1f1f1f; text-align: center; }
+    #offer h2 { margin: 0 0 8px; font-size: 20px; }
+    #offer p { margin: 0 0 16px; color: #555; font-size: 15px; line-height: 1.45; }
+    #offer .btn { width: 100%; background: #d70729; color: #fff; }
+    #offer .link { width: 100%; margin-top: 6px; color: #555; }
+    #offerMsg { color: #b00020; font-weight: 700; margin: 10px 0 0; }
     @keyframes spin { to { transform: rotate(360deg); } }
   </style>
 </head>
 <body>
-  <div id="cover" role="status" aria-live="polite">
+  <div id="cover" class="screen" role="status" aria-live="polite">
     <img src="icons/icon-192.png" alt="DESSFE Sandbox">
     <div class="spin" aria-hidden="true"></div>
     <div class="msg" id="msg">Opening DESSFE…</div>
-    <button type="button" id="retry">Try again</button>
+    <button type="button" class="btn" id="retry">Try again</button>
   </div>
+
+  <div id="lock" class="screen hidden" role="dialog" aria-label="DESSFE is locked">
+    <img src="icons/icon-192.png" alt="DESSFE Sandbox">
+    <div class="msg" id="lockMsg"></div>
+    <div class="spin" aria-hidden="true"></div>
+    <button type="button" class="btn" id="unlockBtn">Unlock</button>
+    <button type="button" class="link" id="pinBtn">Use the PIN instead</button>
+  </div>
+
+  <div id="offer" class="hidden" role="dialog" aria-labelledby="offerTitle">
+    <div class="sheet">
+      <h2 id="offerTitle"></h2>
+      <p id="offerText"></p>
+      <button type="button" class="btn" id="offerYes"></button>
+      <button type="button" class="link" id="offerNo">Not now</button>
+      <p id="offerMsg"></p>
+    </div>
+  </div>
+
   <script>
-    // The SANDBOX web app (the trainees' link). For the live app this is the only line that differs, with the name and icons.
+    // The SANDBOX web app (the trainees' link). For the live app this line, the name and the icons differ.
     var WEB_APP = 'https://script.google.com/macros/s/AKfycbz0sINHRQncZ_s1Oabwk3OCj0aB88CmN0tuilAPWJrpkNnibvFryYXFehZCNyTOAEwt3Q/exec';
+    var APP_NAME = 'DESSFE Sandbox';
+    var RELOCK_MIN = 10;   // away from the app this long: Face ID again
 
     (function () {
-      var cover = document.getElementById('cover');
-      var msg = document.getElementById('msg');
-      var frame = null;
+      var $ = function (id) { return document.getElementById(id); };
+      var cover = $('cover'), frame = null, frameMode = '';
+      var LOCK_KEY = 'dessfeLock', DECLINED_KEY = 'dessfeLockDeclined';
+      var store = {
+        get: function (k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } },
+        set: function (k, v) { try { localStorage.setItem(k, v); } catch (e) {} },
+        del: function (k) { try { localStorage.removeItem(k); } catch (e) {} }
+      };
+      var lock = null;   // { id: the passkey's id (base64url) } while the lock is on
+      try { lock = JSON.parse(store.get(LOCK_KEY) || 'null'); } catch (e) { lock = null; }
+      var canLock = false, appWin = null, appOrigin = '', hiddenAt = 0;
+      var LABEL = /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent) ? 'Face ID' : 'fingerprint';
+      var local = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);   // tests/preview-phone-app.js
 
-      function phoneUrl() {
+      /* ---------- DESSFE inside this page ---------- */
+      function phoneUrl(mode) {
         var q = new URLSearchParams(location.search);
-        var url = WEB_APP + '?page=m';
+        var url = WEB_APP + (WEB_APP.indexOf('?') < 0 ? '?' : '&') + 'page=m&app=' + mode;
         ['so', 'ron'].forEach(function (k) {
           // the same characters the web app keeps (src/02_App.js)
           var v = String(q.get(k) || '').replace(/[^A-Za-z0-9 ._/#-]/g, '').slice(0, 60);
@@ -61,31 +118,159 @@
         });
         return url;
       }
-
       function offline() {
         cover.classList.remove('gone');
         cover.classList.add('offline');
-        msg.textContent = 'No internet connection.\nDESSFE needs the internet to work.';
+        $('msg').textContent = 'No internet connection.\nDESSFE needs the internet to work.';
       }
-
-      function open() {
+      function open(mode) {
+        frameMode = mode;
         if (!navigator.onLine) { offline(); return; }
         cover.classList.remove('offline', 'gone');
-        msg.textContent = 'Opening DESSFE…';
+        $('msg').textContent = 'Opening DESSFE…';
         if (frame) frame.remove();
+        appWin = null;
         frame = document.createElement('iframe');
         frame.id = 'app';
-        frame.title = 'DESSFE Sandbox';
-        // the camera is for the QR / barcode scanner, clipboard for copying the day summary
+        frame.title = APP_NAME;
+        // the camera is for the QR scanner, clipboard for copying the day summary
         frame.allow = 'camera; clipboard-read; clipboard-write; fullscreen';
         frame.addEventListener('load', function () { cover.classList.add('gone'); });
-        frame.src = phoneUrl();
+        frame.src = phoneUrl(mode);
         document.body.appendChild(frame);
       }
+      $('retry').addEventListener('click', function () { open(frameMode || 'app'); });
+      window.addEventListener('online', function () { if (cover.classList.contains('offline')) open(frameMode || 'app'); });
 
-      document.getElementById('retry').addEventListener('click', open);
-      window.addEventListener('online', function () { if (cover.classList.contains('offline')) open(); });
-      open();
+      /* ---------- messages from DESSFE ---------- */
+      function fromDessfe(origin) {
+        return /^https:\/\/[a-z0-9-]+-script\.googleusercontent\.com$/.test(origin) || (local && /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin));
+      }
+      function tell(type) {
+        if (appWin) try { appWin.postMessage({ dessfe: 1, type: type, canLock: canLock, lockOn: !!lock, label: LABEL }, appOrigin); } catch (e) {}
+      }
+      window.addEventListener('message', function (ev) {
+        var d = ev.data;
+        if (!fromDessfe(ev.origin) || !d || d.dessfe !== 1) return;
+        appWin = ev.source; appOrigin = ev.origin;
+        if (d.type === 'hello') tell('state');
+        else if (d.type === 'signed-in') {   // a login with the PIN
+          if (lock) tell('lock-on');          // the lock stays on: DESSFE takes a new 30-day login for this phone
+          else if (canLock && !store.get(DECLINED_KEY)) showOffer();
+        }
+        else if (d.type === 'lock-setup') { if (canLock) showOffer(); }
+        else if (d.type === 'lock-off') { lock = null; store.del(LOCK_KEY); tell('lock-off'); tell('state'); }
+      });
+
+      /* ---------- the passkey (WebAuthn): made once, checked at each unlock ---------- */
+      function rand(n) { var a = new Uint8Array(n); crypto.getRandomValues(a); return a; }
+      function b64url(buf) {
+        var s = '', a = new Uint8Array(buf);
+        for (var i = 0; i < a.length; i++) s += String.fromCharCode(a[i]);
+        return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      }
+      function unb64url(t) {
+        var s = atob(String(t).replace(/-/g, '+').replace(/_/g, '/')), a = new Uint8Array(s.length);
+        for (var i = 0; i < s.length; i++) a[i] = s.charCodeAt(i);
+        return a;
+      }
+      function makePasskey() {
+        return navigator.credentials.create({ publicKey: {
+          rp: { name: APP_NAME, id: location.hostname },
+          user: { id: rand(16), name: APP_NAME, displayName: APP_NAME },
+          challenge: rand(32),
+          pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+          authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'discouraged' },
+          attestation: 'none', timeout: 60000
+        } }).then(function (cred) { return { id: b64url(cred.rawId) }; });
+      }
+      function checkPasskey() {
+        return navigator.credentials.get({ publicKey: {
+          challenge: rand(32), rpId: location.hostname, userVerification: 'required', timeout: 60000,
+          allowCredentials: [{ type: 'public-key', id: unb64url(lock.id) }]
+        } }).then(function (cred) {
+          // byte 32 of the authenticator data holds the flags: 0x04 = the user was verified (Face ID, fingerprint or the phone's code)
+          var flags = new Uint8Array(cred.response.authenticatorData)[32];
+          if (!(flags & 4)) throw new Error('The phone did not check who you are.');
+        });
+      }
+      function whyText(err) {
+        var n = (err && err.name) || '', Label = LABEL.charAt(0).toUpperCase() + LABEL.slice(1);
+        if (n === 'NotAllowedError' || n === 'AbortError') return Label + ' was cancelled or did not match.';
+        return Label + ' did not work here (' + (n || (err && err.message) || 'error') + ').';
+      }
+
+      /* ---------- the lock screen ---------- */
+      function showLock(text) {
+        $('lockMsg').textContent = text || APP_NAME + ' is locked.';
+        $('unlockBtn').textContent = 'Unlock with ' + LABEL;
+        $('lock').classList.remove('hidden', 'busy');
+        $('offer').classList.add('hidden');
+      }
+      function unlock() {
+        if (!lock || $('lock').classList.contains('busy')) return;
+        $('lock').classList.add('busy');
+        checkPasskey().then(function () {
+          $('lock').classList.add('hidden');
+          $('lock').classList.remove('busy');
+          if (!frame) open('unlocked');   // back after a while: DESSFE is still there, with what was typed
+        }, function (err) {
+          $('lock').classList.remove('busy');
+          $('lockMsg').textContent = whyText(err) + '\nPress Unlock to try again, or use the PIN.';
+        });
+      }
+      $('unlockBtn').addEventListener('click', unlock);
+      $('pinBtn').addEventListener('click', function () {
+        $('lock').classList.add('hidden');
+        open('pin');   // DESSFE forgets this phone's login and asks the PIN; after it, the lock is turned on again
+      });
+
+      /* ---------- the offer to turn the lock on ---------- */
+      function showOffer() {
+        $('offerTitle').textContent = 'Open DESSFE with ' + LABEL + '?';
+        $('offerText').textContent = 'Next time, ' + LABEL + ' opens DESSFE without the PIN, for 30 days. Anyone who can open this phone with ' +
+          LABEL + ' or its code can then open your DESSFE. You can turn it off in the menu.';
+        $('offerYes').textContent = 'Use ' + LABEL;
+        $('offerMsg').textContent = '';
+        $('offer').classList.remove('hidden');
+      }
+      $('offerYes').addEventListener('click', function () {
+        var b = $('offerYes');
+        if (b.disabled) return;
+        b.disabled = true;
+        makePasskey().then(function (made) {
+          lock = made; store.set(LOCK_KEY, JSON.stringify(made)); store.del(DECLINED_KEY);
+          $('offer').classList.add('hidden');
+          tell('lock-on'); tell('state');
+        }, function (err) {
+          $('offerMsg').textContent = whyText(err);
+        }).then(function () { b.disabled = false; });
+      });
+      $('offerNo').addEventListener('click', function () {
+        store.set(DECLINED_KEY, '1');   // not offered again after a login; the menu of DESSFE can still turn it on
+        $('offer').classList.add('hidden');
+      });
+
+      /* ---------- away and back ---------- */
+      document.addEventListener('visibilitychange', function () {
+        if (document.hidden) { hiddenAt = Date.now(); return; }
+        if (lock && hiddenAt && Date.now() - hiddenAt >= RELOCK_MIN * 60000) { showLock(); unlock(); }
+        hiddenAt = 0;
+      });
+
+      /* ---------- start ---------- */
+      var ready = window.PublicKeyCredential && PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable
+        ? PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable().catch(function () { return false; })
+        : Promise.resolve(false);
+      ready.then(function (yes) {
+        canLock = !!yes;
+        if (lock && canLock) { cover.classList.add('gone'); showLock(); unlock(); }   // asks at once; the button is there when the phone wants a tap
+        else {
+          if (lock) { lock = null; store.del(LOCK_KEY); }   // the phone has no Face ID or screen lock any more
+          open('app');
+        }
+        tell('state');
+      });
 
       if ('serviceWorker' in navigator) {
         window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () {}); });
