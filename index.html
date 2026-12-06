@@ -11,6 +11,9 @@
   DESSFE, and again when the app comes back after RELOCK_MIN minutes away. Only after that check is DESSFE opened with
   app=unlocked, and only then does it use the login it remembers for this phone (30 days, 30_MobileService.js).
   The check is done on the phone: DESSFE does not see the passkey.
+  This page keeps what has to last, because the iPhone deletes the storage of DESSFE (a page of another site shown in
+  this one) when the app closes: the login (session token), the last username and the key of the remembered login.
+  It gives them to DESSFE in its 'state' answer; the key only after Face ID.
   The two pages talk by postMessage: this page only listens to Google's Apps Script pages (googleusercontent.com).
 -->
 <html lang="en">
@@ -96,6 +99,8 @@
       var $ = function (id) { return document.getElementById(id); };
       var cover = $('cover'), frame = null, frameMode = '';
       var LOCK_KEY = 'dessfeLock', DECLINED_KEY = 'dessfeLockDeclined';
+      var SESSION_KEY = 'dessfeSession', PHONE_KEY = 'dessfePhoneKey', USER_KEY = 'dessfeLastUser';
+      var pinForgetKey = '';   // 'Use the PIN instead': the key that DESSFE is to end
       var store = {
         get: function (k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } },
         set: function (k, v) { try { localStorage.setItem(k, v); } catch (e) {} },
@@ -147,8 +152,17 @@
         return /^https:\/\/[a-z0-9-]+-script\.googleusercontent\.com$/.test(origin) || (local && /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin));
       }
       function tell(type) {
-        if (appWin) try { appWin.postMessage({ dessfe: 1, type: type, canLock: canLock, lockOn: !!lock, label: LABEL }, appOrigin); } catch (e) {}
+        if (!appWin) return;
+        var msg = { dessfe: 1, type: type, canLock: canLock, lockOn: !!lock, label: LABEL };
+        if (type === 'state') {
+          msg.lastUser = store.get(USER_KEY);
+          msg.token = frameMode === 'pin' ? '' : store.get(SESSION_KEY);
+          msg.key = frameMode === 'unlocked' && lock ? store.get(PHONE_KEY) : '';   // opened after Face ID only
+          msg.forgetKey = frameMode === 'pin' ? pinForgetKey : '';
+        }
+        try { appWin.postMessage(msg, appOrigin); } catch (e) {}
       }
+      function keep(k, v) { v = String(v || '').slice(0, 200); if (v) store.set(k, v); else store.del(k); }
       window.addEventListener('message', function (ev) {
         var d = ev.data;
         if (!fromDessfe(ev.origin) || !d || d.dessfe !== 1) return;
@@ -159,7 +173,9 @@
           else if (canLock && !store.get(DECLINED_KEY)) showOffer();
         }
         else if (d.type === 'lock-setup') { if (canLock) showOffer(); }
-        else if (d.type === 'lock-off') { lock = null; store.del(LOCK_KEY); tell('lock-off'); tell('state'); }
+        else if (d.type === 'lock-off') { lock = null; store.del(LOCK_KEY); tell('lock-off'); }
+        else if (d.type === 'session') { keep(SESSION_KEY, d.token); if (d.user) keep(USER_KEY, d.user); }
+        else if (d.type === 'phone-key') keep(PHONE_KEY, d.key);
       });
 
       /* ---------- the passkey (WebAuthn): made once, checked at each unlock ---------- */
@@ -222,6 +238,8 @@
       $('unlockBtn').addEventListener('click', unlock);
       $('pinBtn').addEventListener('click', function () {
         $('lock').classList.add('hidden');
+        pinForgetKey = store.get(PHONE_KEY);
+        store.del(PHONE_KEY); store.del(SESSION_KEY);
         open('pin');   // DESSFE forgets this phone's login and asks the PIN; after it, the lock is turned on again
       });
 
@@ -266,7 +284,7 @@
         canLock = !!yes;
         if (lock && canLock) { cover.classList.add('gone'); showLock(); unlock(); }   // asks at once; the button is there when the phone wants a tap
         else {
-          if (lock) { lock = null; store.del(LOCK_KEY); }   // the phone has no Face ID or screen lock any more
+          if (lock) { lock = null; store.del(LOCK_KEY); store.del(PHONE_KEY); }   // the phone has no Face ID or screen lock any more
           open('app');
         }
         tell('state');
