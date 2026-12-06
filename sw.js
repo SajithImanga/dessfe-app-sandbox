@@ -2,7 +2,8 @@
 // manifest and the icons) on the phone, so the app opens at once and can say "No internet" instead of the
 // browser's error page. It never stores DESSFE data: everything inside the app comes live from the web app.
 // Change VERSION whenever a file here changes, so the phones fetch the new files.
-var VERSION = 'dessfe-sandbox-3';
+var PREFIX = 'dessfe-sandbox-';   // the sandbox and the live app are on the same address: each clears only its own copies
+var VERSION = PREFIX + '4';
 var FILES = ['./', 'index.html', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'icons/favicon-32.png'];
 
 self.addEventListener('install', function (e) {
@@ -11,7 +12,7 @@ self.addEventListener('install', function (e) {
 
 self.addEventListener('activate', function (e) {
   e.waitUntil(caches.keys().then(function (keys) {
-    return Promise.all(keys.filter(function (k) { return k !== VERSION; }).map(function (k) { return caches.delete(k); }));
+    return Promise.all(keys.filter(function (k) { return k.indexOf(PREFIX) === 0 && k !== VERSION; }).map(function (k) { return caches.delete(k); }));
   }).then(function () { return self.clients.claim(); }));
 });
 
