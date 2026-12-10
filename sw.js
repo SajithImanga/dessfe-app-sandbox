@@ -3,7 +3,7 @@
 // browser's error page. It never stores DESSFE data: everything inside the app comes live from the web app.
 // Change VERSION whenever a file here changes, so the phones fetch the new files.
 var PREFIX = 'dessfe-sandbox-';   // the sandbox and the live app are on the same address: each clears only its own copies
-var VERSION = PREFIX + '4';
+var VERSION = PREFIX + '5';
 var FILES = ['./', 'index.html', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'icons/favicon-32.png'];
 
 self.addEventListener('install', function (e) {

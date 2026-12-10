@@ -176,7 +176,16 @@
         else if (d.type === 'lock-off') { lock = null; store.del(LOCK_KEY); tell('lock-off'); }
         else if (d.type === 'session') { keep(SESSION_KEY, d.token); if (d.user) keep(USER_KEY, d.user); }
         else if (d.type === 'phone-key') keep(PHONE_KEY, d.key);
+        else if (d.type === 'badge') setBadge(d.count);   // how much waits for the user: the number on the app icon
       });
+      // The number on the app icon (where the phone can show one; an iPhone only when notifications are allowed for the app).
+      function setBadge(n) {
+        try {
+          n = Math.max(0, Math.round(Number(n) || 0));
+          if (n && navigator.setAppBadge) navigator.setAppBadge(n);
+          else if (!n && navigator.clearAppBadge) navigator.clearAppBadge();
+        } catch (e) {}
+      }
 
       /* ---------- the passkey (WebAuthn): made once, checked at each unlock ---------- */
       function rand(n) { var a = new Uint8Array(n); crypto.getRandomValues(a); return a; }
